@@ -150,5 +150,57 @@ import { UsedInJSDoc } from "./used";
 const example = "test";
 `,
         },
+        // Comments of the other imports are kept
+        {
+            code: `
+import {
+    a, // about a
+    b, // about b
+    c, // about c
+} from "./utils";
+a(c);
+`,
+            errors: ["'b' is defined but never used."],
+            output: `
+import {
+    a, // about a
+    c, // about c
+} from "./utils";
+a(c);
+`,
+        },
+        {
+            code: `
+import {
+    a, // about a
+    b // about b
+} from "./utils";
+a();
+`,
+            errors: ["'b' is defined but never used."],
+            output: `
+import {
+    a // about a
+} from "./utils";
+a();
+`,
+        },
+        {
+            code: `
+import {
+    a, // about a
+    b, c,
+} from "./utils";
+a(c);
+`,
+            errors: ["'b' is defined but never used."],
+            output: `
+import {
+    a, // about a
+    c,
+} from "./utils";
+a(c);
+`,
+        },
     ],
 };
