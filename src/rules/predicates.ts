@@ -36,6 +36,46 @@ function isUsedInJSDoc(identifierName: string, sourceCode: SourceCode): boolean 
     });
 }
 
+/**
+ * Get the range to remove for a specifier which is not the only one. It includes the comments
+ * about the specifier, but not the ones about the previous specifier, which end its line:
+ *
+ *     a, // about a
+ *     b, // about b
+ */
+function getSpecifierRange(specifier: any, sourceCode: SourceCode): [number, number] {
+    const prevToken = sourceCode.getTokenBefore(specifier)!;
+    const nextToken = sourceCode.getTokenAfter(specifier)!;
+    const lastToken = nextToken.value === "," ? nextToken : sourceCode.getLastToken(specifier)!;
+    const followingToken = sourceCode.getTokenAfter(lastToken)!;
+
+    const start = prevToken.range[1];
+    const end = lastToken.range[1];
+
+    const prevLine = prevToken.loc.end.line;
+    if (prevLine === specifier.loc.start.line) {
+        return [start, end];
+    }
+
+    const commentsBefore = sourceCode.getCommentsBefore(specifier);
+    const keptComment = commentsBefore.filter(({ loc }) => loc!.start.line === prevLine).pop();
+    const isLastInLine = followingToken.loc.start.line > lastToken.loc.end.line;
+
+    if (keptComment && !isLastInLine) {
+        // The next token has to stay in its own line
+        const firstComment = commentsBefore[commentsBefore.indexOf(keptComment) + 1];
+        return [(firstComment ?? specifier).range[0], followingToken.range[0]];
+    }
+
+    const ownComment = isLastInLine
+        ? sourceCode
+              .getCommentsAfter(lastToken)
+              .filter(({ loc }) => loc!.start.line === lastToken.loc.end.line)
+              .pop()
+        : undefined;
+    return [keptComment?.range![1] ?? start, ownComment?.range![1] ?? end];
+}
+
 function makePredicate(
     isImport: boolean,
     addFixer?: (parent: any, sourceCode: SourceCode) => Partial<Rule.ReportDescriptor> | boolean,
@@ -61,7 +101,10 @@ function makePredicate(
 
         return parent
             ? /^Import(|Default|Namespace)Specifier$/.test(parent.type) == isImport
-                ? Object.assign(problem, addFixer?.(parent, sourceCode))
+                ? // With `reportUsedIgnorePattern`, imports which are used are reported too
+                  (problem as any).messageId === "usedIgnoredVar"
+                    ? problem
+                    : Object.assign(problem, addFixer?.(parent, sourceCode))
                 : false
             : isImport
               ? false
@@ -97,20 +140,11 @@ export const unusedImportsPredicate = makePredicate(true, (parent, sourceCode) =
             ];
         }
 
-        // Not last specifier
-        if (parent !== grandParent.specifiers[grandParent.specifiers.length - 1]) {
-            const comma = sourceCode.getTokenAfter(parent, commaFilter)!;
-            const prevNode = sourceCode.getTokenBefore(parent)!;
-
-            return [
-                fixer.removeRange([prevNode.range[1], parent.range![0]]),
-                fixer.remove(parent),
-                fixer.remove(comma),
-            ];
-        }
+        const isLast = parent === grandParent.specifiers[grandParent.specifiers.length - 1];
 
         // Default export and a single normal left, ex. "import default, { package1 } from 'module';"
         if (
+            isLast &&
             grandParent.specifiers.filter((specifier) => specifier.type === "ImportSpecifier")
                 .length === 1
         ) {
@@ -122,10 +156,12 @@ export const unusedImportsPredicate = makePredicate(true, (parent, sourceCode) =
             return fixer.removeRange([start.range[0], end.range[1]]);
         }
 
-        return fixer.removeRange([
-            sourceCode.getTokenBefore(parent, commaFilter)!.range[0],
-            parent.range[1],
-        ]);
+        const removeSpecifier = fixer.removeRange(getSpecifierRange(parent, sourceCode));
+
+        // Without a trailing comma, the previous comma has to be removed instead
+        return isLast && sourceCode.getTokenAfter(parent)!.value !== ","
+            ? [fixer.remove(sourceCode.getTokenBefore(parent)!), removeSpecifier]
+            : removeSpecifier;
     },
 }));
 

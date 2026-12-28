@@ -1,9 +1,46 @@
 import { RuleTester } from "eslint";
 import casesJS from "./cases-js";
 import casesTS from "./cases-ts";
-import { it, describe } from "vitest";
+import { describe } from "vitest";
 import { createRuleWithPredicate, unusedImportsPredicate } from "../rules/predicates";
 import { getESLintBaseRule } from "../rules/load-rule";
+
+// Reported because of the name, but the import is used
+const casesUsedIgnored = {
+    valid: [],
+    invalid: [
+        {
+            code: `
+import _a, { b } from "./utils";
+_a(b);
+`,
+            options: [{ varsIgnorePattern: "^_", reportUsedIgnorePattern: true }],
+            errors: [{ messageId: "usedIgnoredVar" }],
+            output: null,
+        },
+    ],
+};
+
+/** Add what a base rule needs to the cases */
+function prepareCases(name: string, { valid, invalid }: typeof casesJS) {
+    return {
+        // typescript-eslint v5 checks arguments with an API which ESLint 9 removed
+        valid: valid.map((testCase) =>
+            name === "typescript-eslint v5"
+                ? { ...testCase, options: [{ args: "none" }] }
+                : testCase,
+        ),
+        // The rule of ESLint has a suggestion for each unused variable
+        invalid: invalid.map((testCase) =>
+            name === "eslint"
+                ? {
+                      ...testCase,
+                      errors: testCase.errors.map((message) => ({ message, suggestions: 1 as any })),
+                  }
+                : testCase,
+        ),
+    };
+}
 
 const parsers = [
     {
@@ -43,7 +80,7 @@ const parsers = [
 
 describe("no-unused-imports", () => {
     for (const { name, parser, rule: baseRule } of parsers) {
-        it(`with ${name}`, () => {
+        describe(`with ${name}`, () => {
             const ruleTester = new RuleTester({
                 languageOptions: {
                     parser,
@@ -58,10 +95,15 @@ describe("no-unused-imports", () => {
                 unusedImportsPredicate,
             );
 
-            ruleTester.run("no-unused-imports", rule, casesJS);
+            ruleTester.run("no-unused-imports", rule, prepareCases(name, casesJS));
 
             if (name !== "eslint") {
-                ruleTester.run("no-unused-imports", rule, casesTS);
+                ruleTester.run("no-unused-imports", rule, prepareCases(name, casesTS));
+            }
+
+            // Versions which have the option
+            if (name === "eslint" || name === "typescript-eslint v8") {
+                ruleTester.run("no-unused-imports", rule, casesUsedIgnored);
             }
         });
     }
